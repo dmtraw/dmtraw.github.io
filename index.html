@@ -43,18 +43,6 @@
   .card:focus-visible { outline:none; }
   .title { margin-top:20px; font-weight:500; font-size:16px; letter-spacing:-.01em; }
   .tags { color:var(--muted); font-size:13px; margin-top:2px; }
-  .lock { max-width:360px; animation:rise .8s var(--ease) both; }
-  .lock[hidden] { display:none; }
-  .lock p { color:var(--muted); font-size:15px; }
-  .lock form { margin-top:20px; display:flex; align-items:center; gap:8px; padding:6px 6px 6px 18px; border-radius:999px; background:#f5f5f6; transition:background .25s, box-shadow .25s; }
-  .lock form:focus-within { background:#fff; box-shadow:0 0 0 1px var(--line), 0 10px 30px -10px rgba(0,0,0,.15); }
-  .lock input { flex:1; min-width:0; border:0; background:transparent; font:inherit; font-size:16px; color:var(--fg); outline:none; height:36px; -webkit-user-select:text; user-select:text; }
-  .lock button { width:36px; height:36px; border-radius:50%; border:0; background:var(--fg); color:#fff; font-size:16px; cursor:pointer; transition:transform .2s var(--ease), opacity .2s; }
-  .lock button:hover { transform:translateX(2px); }
-  .lock form.busy button { opacity:.4; pointer-events:none; }
-  .lock .err { color:#d33; font-size:13px; height:20px; margin-top:8px; padding-left:18px; }
-  .lock .ask { font-size:13px; color:var(--soft); margin-top:8px; }
-  .lock .ask a { color:var(--muted); }
   .modal.loading .frame::after { content:""; position:absolute; left:50%; top:50%; width:28px; height:28px; margin:-14px; border-radius:50%; border:2px solid #ddd; border-top-color:var(--fg); animation:spin .8s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
   footer { margin-top:120px; padding-top:24px; border-top:1px solid var(--line); color:var(--soft); font-size:13px; display:flex; justify-content:space-between; }
@@ -93,15 +81,6 @@
       <span title="Adobe Photoshop">Ps</span>
     </div>
   </header>
-  <section class="lock" id="lock" hidden>
-    <p>Работы под NDA. Введите пароль, чтобы посмотреть.</p>
-    <form id="lockform">
-      <input id="pass" type="password" placeholder="Пароль" aria-label="Пароль" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
-      <button type="submit" aria-label="Открыть">→</button>
-    </form>
-    <div class="err" id="err"></div>
-    <p class="ask">Нет пароля? Напишите в <a href="https://t.me/dmtraw" target="_blank" rel="noopener">Telegram</a></p>
-  </section>
   <section class="grid" id="grid"></section>
   <footer><span>© <span id="y"></span> Dmitrii Lutsenko</span><a href="https://t.me/dmtraw" target="_blank" rel="noopener">Telegram ↗</a></footer>
 </main>
@@ -118,63 +97,32 @@
 
 <script>
   const grid = document.getElementById('grid');
-  const lock = document.getElementById('lock');
   const modal = document.getElementById('modal');
   const player = document.getElementById('player');
   document.getElementById('y').textContent = new Date().getFullYear();
 
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  // пароль помним только до закрытия вкладки (sessionStorage), при новом заходе спросим снова
-  try { localStorage.removeItem('pf_pass'); } catch(e){}
-  const store = { get(k){ try { return sessionStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { sessionStorage.setItem(k,v); } catch(e){} }, del(k){ try { sessionStorage.removeItem(k); } catch(e){} } };
-
-  // ---- расшифровка (PBKDF2 + AES-GCM) ----
   let KEY = null, LIST = [];
   const blobs = {};
-  const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-  async function deriveKey(pass) {
-    const meta = await (await fetch('vault/meta.json', {cache:'no-cache'})).json();
-    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
-    return crypto.subtle.deriveKey({ name:'PBKDF2', salt:b64(meta.salt), iterations:meta.iter, hash:'SHA-256' }, base, { name:'AES-GCM', length:256 }, false, ['decrypt']);
+  async function fetchAsset(url) {
+    const response = await fetch(url, {cache:'no-cache'});
+    if (!response.ok) throw new Error('HTTP ' + response.status + ': ' + url);
+    return response;
   }
   async function decrypt(url) {
-    const buf = new Uint8Array(await (await fetch(url, {cache:'no-cache'})).arrayBuffer());
+    const buf = new Uint8Array(await (await fetchAsset(url)).arrayBuffer());
     return new Uint8Array(await crypto.subtle.decrypt({ name:'AES-GCM', iv:buf.slice(0,12) }, KEY, buf.slice(12)));
   }
-  async function unlock(pass) {
-    KEY = await deriveKey(pass);
-    LIST = JSON.parse(new TextDecoder().decode(await decrypt('vault/manifest.bin'))); // бросит ошибку при неверном пароле
-    store.set('pf_pass', pass);
-    lock.hidden = true;
+  async function loadPortfolio() {
+    const meta = await (await fetchAsset('vault/meta.json')).json();
+    const raw = Uint8Array.from(atob(meta.key), c => c.charCodeAt(0));
+    KEY = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    LIST = JSON.parse(new TextDecoder().decode(await decrypt('vault/manifest.bin')));
     render();
-    const h = decodeURIComponent(location.hash.slice(1));
-    const hit = LIST.find(p => p.slug === h);
+    if (location.hash.startsWith('#k=')) history.replaceState(null, '', location.pathname + location.search);
+    const hit = LIST.find(p => '#' + p.slug === location.hash);
     if (hit) show(hit);
   }
-
-  // ---- экран пароля ----
-  const form = document.getElementById('lockform'), input = document.getElementById('pass'), err = document.getElementById('err');
-  form.onsubmit = async e => {
-    e.preventDefault();
-    if (!input.value) return;
-    form.classList.add('busy'); err.textContent = '';
-    try { await unlock(input.value); }
-    catch (x) { err.textContent = 'Неверный пароль'; form.classList.remove('busy'); input.select(); }
-  };
-  (async () => {
-    // ссылка со встроенным паролем: dmtraw.github.io/#k=ПАРОЛЬ
-    let pass = null;
-    if (location.hash.startsWith('#k=')) {
-      pass = decodeURIComponent(location.hash.slice(3));
-      history.replaceState(null, '', location.pathname);
-    }
-    pass = pass || store.get('pf_pass');
-    if (pass) {
-      try { await unlock(pass); return; } catch (x) { store.del('pf_pass'); }
-    }
-    lock.hidden = false;
-    setTimeout(() => input.focus(), 50);
-  })();
 
   function render() {
     grid.innerHTML = '';
@@ -219,8 +167,7 @@
   modal.onclick = e => { if (e.target === modal) hide(); };
   addEventListener('keydown', e => { if (e.key === 'Escape' && modal.classList.contains('open')) hide(); });
   addEventListener('popstate', () => {
-    const f = decodeURIComponent(location.hash.slice(1));
-    const q = LIST.find(p => p.slug === f);
+    const q = LIST.find(p => '#' + p.slug === location.hash);
     if (q) show(q); else if (modal.classList.contains('open')) hide(true);
   });
   document.getElementById('restart').onclick = () => { if (current) { player.removeAttribute('srcdoc'); setTimeout(() => player.srcdoc = blobs[current.id], 30); } };
@@ -244,6 +191,12 @@
   // без контекстного меню и перетаскивания картинок
   addEventListener('contextmenu', e => e.preventDefault());
   addEventListener('dragstart', e => e.preventDefault());
+
+  loadPortfolio().catch(error => {
+    console.error(error);
+    grid.textContent = 'Не удалось загрузить портфолио. Обновите страницу, чтобы повторить.';
+    grid.setAttribute('role', 'status');
+  });
 
 </script>
 </body>
