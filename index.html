@@ -1,1 +1,57 @@
-<!doctype html><meta charset=utf-8><title>Private portfolio</title><body style="font:18px system-ui;text-align:center;margin:20vh auto">Dmitrii Lutsenko · Private portfolio</body>
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Dmitrii Lutsenko · Портфолио</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;background:#fafafa;color:#151518;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{width:min(390px,92vw);padding:36px 30px 28px;background:white;border-radius:26px;box-shadow:0 12px 50px #2022300c,0 0 0 1px #1111}
+svg{display:block;background:#f3f3f6;border-radius:16px;padding:13px;width:50px;height:50px}
+h1{font-size:clamp(25px,6.6vw,32px);letter-spacing:-.05em;margin:19px 0 4px}p,a{font-size:15px;color:#686871;margin:0;text-decoration:none}a:hover{text-decoration:underline}
+label{display:block;margin:28px 0 8px;font-size:14px;font-weight:600}button,input{width:100%;font:inherit;border:1px solid #d5d5da;padding:14px;border-radius:14px}
+input:focus{outline:2px solid #555;outline-offset:1px}button{background:#121215;border:0;color:white;margin-top:12px;cursor:pointer;font-weight:600}button:disabled{opacity:.65}
+#msg{min-height:24px;color:#ae2833;margin-top:8px;font-size:14px}
+</style>
+<main>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>
+<h1>Dmitrii Lutsenko</h1><p>Закрытое портфолио</p>
+<form><label for="pw">Пароль</label><input id="pw" type="password" required autocomplete="off" aria-describedby="msg"><button>Войти</button><p id="msg" role="status"></p></form>
+<a href="https://t.me/dmtraw">Telegram · @dmtraw ↗</a>
+</main>
+<script type="module">
+const form=document.querySelector('form'),pw=form.querySelector('input'),btn=form.querySelector('button'),msg=document.querySelector('#msg');
+form.onsubmit=async e=>{
+ e.preventDefault();
+ if(btn.disabled)return;
+ btn.disabled=true;btn.textContent='Проверяем…';msg.textContent='';
+ try{
+ const api=crypto.subtle;
+ const material=await api.importKey('raw',new TextEncoder().encode(pw.value),'PBKDF2',false,['deriveKey']);
+ pw.value='';
+ const key=await api.deriveKey({name:'PBKDF2',salt:Uint8Array.from(atob('oSi8SkoLs8qbu67Ti+48gQIbnpAjXU/3'),c=>c.charCodeAt(0)),iterations:2000000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['decrypt']);
+ async function openFile(id){
+ const res=await fetch('locked/'+id);
+ if(!res.ok)throw Error('Download failed');
+ const data=new Uint8Array(await res.arrayBuffer());
+ return api.decrypt({name:'AES-GCM',iv:data.subarray(0,12)},key,data.subarray(12));
+ }
+ const {files,html}=JSON.parse(new TextDecoder().decode(await openFile('42a549cbfa31b15128bc679156baf8d9.bin')));
+ btn.textContent='Открываем…';
+ const media=async path=>URL.createObjectURL(new Blob([await openFile(files[path])],{type:path.endsWith('.jpg')?'image/jpeg':'video/mp4'}));
+ const images={};
+ await Promise.all(Object.keys(files).filter(p=>p.endsWith('.jpg')).map(async p=>{images[p.startsWith('assets/')?'poster':p.split('/')[1].slice(0,-4)]=await media(p)}));
+ document.open();
+ window.covers=images;
+ window.privateMedia=media;
+ window.readPrivate=async path=>new Response(await openFile(files[path]));
+ document.write(html);
+ document.close();
+ }catch(err){
+ msg.textContent=err.name==='OperationError'?'Неверный пароль':'Не удалось открыть сайт. Попробуйте ещё раз.';
+ btn.disabled=false;btn.textContent='Войти';pw.focus();
+ }
+};
+</script>
+</html>
